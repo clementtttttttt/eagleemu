@@ -1,6 +1,8 @@
 #include "sd.h"
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
+#include <sys/types.h>
 static unsigned char out_reg=0x00;
 static unsigned char out_stor_reg = 0x00;
 static unsigned char init_count = 74;
@@ -89,7 +91,8 @@ void sd_tick(unsigned char ctrl){
                         command_ret = 0xff00c0ff8000ffff; //OCR reg, all voltages busy and ready
                         command_ret_count = 8 * 6; //6 bytez
                     break;
-                    case 17: // read
+                    case 17: { // read single block
+                        uint32_t lba = (uint32_t)((sd_shift_reg >> 8) & 0xffffffffULL);
 
                         command_ret = 0xff00ffffffffffff;
                         command_ret_count = 16;
@@ -103,10 +106,13 @@ void sd_tick(unsigned char ctrl){
                         FILE *sdcard = fopen("sd.img", "rb");
 
                         if(sdcard){
-                            fread(read_buf+1, 1,512, sdcard);
+                            if(fseeko(sdcard, (off_t)lba * 512, SEEK_SET) == 0){
+                                fread(read_buf+1, 1,512, sdcard);
+                            }
+                            fclose(sdcard);
                         }
-                        fclose(sdcard);
 
+                    }
                     break;
                     }
                 }
