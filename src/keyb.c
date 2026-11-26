@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include "keyb.h"
 
-uint32_t key_buf = 0;
+static uint32_t key_buf = 0;
 
 
 struct k_info {
@@ -12,9 +12,9 @@ struct k_info {
 };
 #define MAX_PS2_CODE_LEN 8
 
-uint8_t out_ptr;
-uint8_t out_ptr2;
- uint8_t out[256];
+static uint8_t out_ptr;
+static uint8_t out_ptr2;
+static uint8_t out[256];
 enum k_type {
   K_UNKNOWN = 0,
   K_NORMAL,
@@ -32,7 +32,7 @@ uint16_t* keyb_get_shiftreg(){
 
 }
 
-uint8_t queue_sz;
+static uint8_t queue_sz;
 
 int ps2_encode(int sdl_scancode, bool make) {
   struct k_info info = keymap[sdl_scancode];
@@ -120,7 +120,6 @@ int ps2_encode(int sdl_scancode, bool make) {
   queue_sz = out_ptr2 - first;
   return out_ptr;
 }
-uint8_t out_ptr2;
 char key_pop_buf(){
     if(queue_sz){
         uint8_t ret = out[out_ptr];

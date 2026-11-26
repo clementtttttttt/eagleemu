@@ -20,24 +20,24 @@
 #include <fcntl.h>
 #include <sys/signal.h>
 
-uint8_t* memory;
-uint8_t *rom;
+static uint8_t *memory;
+static uint8_t *rom;
 
-volatile int dbgsync;
+static volatile int dbgsync;
 
-volatile uint16_t ip;
-uint16_t regs[8] = {0,0,0,0,0,0,0,}; //ax cx dx bx sp bp si di
-uint16_t none = 0;
-union flags_t flags_reg= {.r1 = 1, .r=1,.rh1 = 1, .rh2 = 1, .rh3=1, .rh4=1, .rh5=1};
+static volatile uint16_t ip;
+static uint16_t regs[8] = {0,0,0,0,0,0,0,}; //ax cx dx bx sp bp si di
+static uint16_t none = 0;
+static union flags_t flags_reg= {.r1 = 1, .r=1,.rh1 = 1, .rh2 = 1, .rh3=1, .rh4=1, .rh5=1};
 
-uint32_t segregs[4]; //es,cs,ss,ds
+static uint32_t segregs[4]; //es,cs,ss,ds
 
-uint8_t segfault = 0;
+static uint8_t segfault = 0;
 
-uint8_t pcreg = 0;
+static uint8_t pcreg = 0;
 
-char mmuen = 0;
-uint64_t ticks = 0;
+static char mmuen = 0;
+static uint64_t ticks = 0;
 
 
 enum{
@@ -45,12 +45,12 @@ enum{
 
 };
 
-uint16_t mmio_buf = 0;
-uint32_t mmio_access_addr = 0;
+static uint16_t mmio_buf = 0;
+static uint32_t mmio_access_addr = 0;
 
-uint16_t delay;
+static uint16_t delay;
 
-uint8_t low, high;
+static uint8_t low, high;
 
 static uint8_t cpu_debug_reg = 0;
 
@@ -61,7 +61,9 @@ unsigned char cpu_get_debug_reg(){
 
 
 
-uint8_t enable_rep;
+static uint8_t enable_rep;
+
+static const char *aqxe_name;
 
 
 static inline short signex_8(char in){
@@ -698,7 +700,7 @@ void cpu_asbb(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
 }
 
 
-uint16_t seg_override=0;
+static uint16_t seg_override=0;
 
 void cpu_seg_override(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
     --ip;
@@ -978,8 +980,8 @@ void cpu_alu_imm(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
     delay += 1;
 }
 
-unsigned long long start_ticks;
-bool count_cycles = false;
+static unsigned long long start_ticks;
+static bool count_cycles = false;
 
 void cpu_xchg(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
     if(first == &regs[bx]  && sec == &regs[bx]){
@@ -1107,7 +1109,7 @@ void cpu_call_far(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
     ip = new_ip;
 
 }
-volatile int nodelayint;
+static volatile int nodelayint;
 
 void cpu_wait(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
     if(opcode == 0x9b) --ip;
@@ -1439,8 +1441,8 @@ void start_int(uint16_t vec){
 
 }
 
-pthread_mutex_t intsync;
-uint8_t inta = 1;
+static pthread_mutex_t intsync;
+static uint8_t inta = 1;
 
 void cpu_hw_start_int (uint8_t vec){
     if(!flags_reg.i){
@@ -1729,7 +1731,7 @@ void cpu_lock(){
 
 
 
-int in_hlt = 0;
+static int in_hlt = 0;
 
 void cpu_hlt(){
    // inta = 1;
@@ -1978,7 +1980,7 @@ void cpu_misc_ff(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
     }
 
 }
-void *opcode_func_table[256]={
+static void *opcode_func_table[256]={
     cpu_add,cpu_add,cpu_add,cpu_add, cpu_aadd, cpu_aadd, cpu_stack_seg, cpu_stack_seg, cpu_or,cpu_or,cpu_or,cpu_or,cpu_aor,cpu_aor, cpu_stack_seg, cpu_stack_seg,
     cpu_adc,cpu_adc,cpu_adc,cpu_adc,cpu_aadc, cpu_aadc, cpu_stack_seg, cpu_stack_seg,cpu_sbb,cpu_sbb,cpu_sbb,cpu_sbb,cpu_asbb,cpu_asbb, cpu_stack_seg, cpu_stack_seg,
     cpu_and,cpu_and,cpu_and,cpu_and,cpu_aand,cpu_aand, cpu_seg_override, cpu_daa,cpu_sub,cpu_sub,cpu_sub,cpu_sub,cpu_asub,cpu_asub, cpu_seg_override, cpu_das,
@@ -2017,7 +2019,7 @@ void *opcode_func_table[256]={
 };
 
 
-unsigned char test[] = {
+static unsigned char test[] = {
   0x01, 0xd8, 0x00, 0xda,0xe9,0xfd,0xff,0,0,0,0,0,0,0,0,0
 };
 
@@ -2036,19 +2038,19 @@ uint16_t *get_reg(uint8_t code,uint8_t iswide){
 
 
 
-uint64_t ips = 0;
-char * nametable[]={
+static uint64_t ips = 0;
+static char * nametable[]={
 "ax","cx","dx","bx", "sp","bp","si","di"
 };
-char * segtable[]={
+static char * segtable[]={
 "es","cs","ss","ds"
 
 };
-char * flagstable[]={
+static char * flagstable[]={
     "C", "R", "P", "R", "A", "R", "Z", "S", "T", "I", "D","O","R","R","R","R"
 
 };
-            char regstr[999];
+static char regstr[999];
 
 char* cpu_dump_debug(){
             while(!dbgsync);
@@ -2080,7 +2082,7 @@ char* cpu_dump_flags_debug(){
             return regstr;
 
 }
-int cpu_do_reset = 0;
+static int cpu_do_reset = 0;
 
 void cpu_reset(){
     cpu_do_reset=1;
@@ -2334,7 +2336,7 @@ void cpu_step()
 
     };
 #include <execinfo.h>
-struct sigaction oldSA;
+static struct sigaction oldSA;
 static void catch_segv(int sig, siginfo_t *info){
     printf("UNAUTHORISED ACCESS!!! cs:ip=%x:%x, si_addr=%x\n\r",segregs[cs], ip, info->si_addr);
     if(info->si_addr > rom && info->si_addr <= &rom[131071]){
@@ -2348,8 +2350,6 @@ static void catch_segv(int sig, siginfo_t *info){
 
     sigaction(SIGSEGV, &oldSA, NULL);
 }
-
-extern char *aqxe_name;
 
 void cpu_init(){
     ip = 0x0;
@@ -2495,4 +2495,30 @@ void *system_func(){
 
     return NULL;
 
+}
+
+void cpu_set_aqxe_name(const char *name){
+    aqxe_name = name;
+}
+
+void cpu_gfx_wait_state(int in_vblank){
+    dbgsync = 1;
+    nodelayint = 1;
+    if(!in_vblank){
+        delay += 20;
+    }
+    dbgsync = 0;
+}
+
+uint64_t cpu_get_ticks(void){
+    return ticks;
+}
+
+uint64_t cpu_get_ips(void){
+    return ips;
+}
+
+void cpu_reset_counters(void){
+    ticks = 0;
+    ips = 0;
 }

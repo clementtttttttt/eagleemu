@@ -3,7 +3,7 @@
 #include <string.h>
 static unsigned char out_reg=0x00;
 static unsigned char out_stor_reg = 0x00;
-unsigned char init_count = 74;
+static unsigned char init_count = 74;
 unsigned char sd_get_shiftreg(){
 
     return out_stor_reg;
@@ -14,14 +14,14 @@ static unsigned char transmit_count = 0;
 static unsigned char in_transmit = 0;
 
 static unsigned long long command_ret = 0xffffffffffffffff;
-unsigned long long command_ret_count = 0;
+static unsigned long long command_ret_count = 0;
 
-char command_ret_end=1;
+static char command_ret_end=1;
 
-unsigned long long sd_shift_reg = 0xffffffffffffffff;
+static unsigned long long sd_shift_reg = 0xffffffffffffffff;
 
-unsigned char idle_state = 1;
-unsigned char next_is_app = 0;
+static unsigned char idle_state = 1;
+static unsigned char next_is_app = 0;
 
 static unsigned int sd_read = 0;
 

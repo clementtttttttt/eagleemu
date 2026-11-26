@@ -4,6 +4,12 @@ char* cpu_dump_flags_debug();
 
 #include <stdint.h>
 
+void cpu_set_aqxe_name(const char *name);
+void cpu_gfx_wait_state(int in_vblank);
+uint64_t cpu_get_ticks(void);
+uint64_t cpu_get_ips(void);
+void cpu_reset_counters(void);
+
 enum{
     ax,cx,dx,bx,sp,bp,si,di
 

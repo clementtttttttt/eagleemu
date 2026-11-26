@@ -1,13 +1,25 @@
 #include "gfx.h"
+#include "cpu.h"
 #include <stdint.h>
 #include <string.h>
-#include <pthread.h>
 #include <stdlib.h>
-extern uint32_t* screen;
-uint32_t ptr;
-uint8_t vram[32768];
 
-int in_vblank;
+static uint32_t *screen;
+static uint32_t ptr;
+static uint8_t vram[32768];
+static int in_vblank;
+
+void gfx_init_screen(void){
+    screen = malloc(320*480*sizeof(uint32_t));
+}
+
+uint32_t *gfx_get_screen(void){
+    return screen;
+}
+
+void gfx_set_vblank(int vblank){
+    in_vblank = vblank;
+}
 
 void gfx_reset_ptr() {
     ptr = 0;
@@ -36,19 +48,9 @@ void gfx_clear(){
         }
     }
 }
-extern int dbgsync;
-extern pthread_mutex_t intsync;
-
-extern uint16_t delay;
-extern volatile int nodelayint;
 
 uint8_t* gfx_get_addr(uint16_t addr){
-	dbgsync = 1;
-	nodelayint = 1;
-	if(!in_vblank){
-		delay += 20;
-	}
-	dbgsync = 0;
+    cpu_gfx_wait_state(in_vblank);
 
     return &vram[addr];
 }

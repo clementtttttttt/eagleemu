@@ -5,14 +5,17 @@
 #include <sys/poll.h>
 #include <termios.h>
 #include <pthread.h>
-unsigned char serial_regs[8] = {0,0,0,0,0,0<<5,0b01100000,0}; // 0 = receive reg, 6 = lsr
-unsigned char serial_tx_reg=0; //set to 0 after transmit
-unsigned short serial_divisor = 1; // baud divisor
-int loopback_reg=0x0;
-pthread_mutex_t serial_lock;
+static unsigned char serial_regs[8] = {0,0,0,0,0,0<<5,0b01100000,0}; // 0 = receive reg, 6 = lsr
+static unsigned char serial_tx_reg=0; //set to 0 after transmit
+static unsigned short serial_divisor = 1; // baud divisor
+static int loopback_reg=0x0;
+static pthread_mutex_t serial_lock = PTHREAD_MUTEX_INITIALIZER;
 
-int not_read = 0;
-extern int term_fd;
+static int term_fd;
+
+void serial_set_fd(int fd){
+    term_fd = fd;
+}
 
 unsigned char* serial_get_regs(unsigned char addr){
 
@@ -90,7 +93,6 @@ addr &= 0b111;
     serial_regs[addr & 0b111] = dat;
 
 }
-extern union flags_t flags_reg;
 void serial_tick(){
 
 

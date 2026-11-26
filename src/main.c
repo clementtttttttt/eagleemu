@@ -17,19 +17,13 @@
 #define WINDOW_WIDTH 640
 #define WINDOW_HEIGHT 640
 
-uint32_t* screen;
-extern int in_vblank;
 double clamp(double d, double min, double max) {
   const double t = d < min ? min : d;
   return t > max ? max : t;
 }
-extern pthread_mutex_t serial_lock;
-int term_fd;
 
-TTF_Font * fon;
-SDL_Renderer *renderer;
-   char *serdev_name=0;
-    char *aqxe_name=0;
+static TTF_Font *fon;
+static SDL_Renderer *renderer;
 
 void draw_text(uint8_t r,uint8_t g, uint8_t b, uint8_t a, char *text ,int x, int y, int sz,int wrap){
 
@@ -56,12 +50,15 @@ void draw_text(uint8_t r,uint8_t g, uint8_t b, uint8_t a, char *text ,int x, int
 
 int main(int argc, char* argv[])
 {
+    char *serdev_name = 0;
+    char *aqxe_name = 0;
+    int term_fd;
+
     if(argc < 2){
         printf("usage: eagleemu [serial_dev] (-a [.aqxe file])\n");
         return -1;
 
     }
-            pthread_mutex_init(&serial_lock,NULL);
 
 
 
@@ -89,6 +86,8 @@ int main(int argc, char* argv[])
 
     }
 
+    cpu_set_aqxe_name(aqxe_name);
+
     term_fd=open(serdev_name,O_RDWR|O_NONBLOCK);
 
     if(term_fd == -1){
@@ -100,6 +99,7 @@ int main(int argc, char* argv[])
     tcgetattr(term_fd, &t);
     t.c_cflag |= CRTSCTS;
     tcsetattr(term_fd,TCSANOW, &t);
+    serial_set_fd(term_fd);
 
     // SDL initialisation
     if (SDL_Init(SDL_INIT_EVERYTHING) != 0)
@@ -148,7 +148,7 @@ int main(int argc, char* argv[])
 	/* Start playing, "unpause" */
 	SDL_PauseAudioDevice(id, 0);
 
-    screen = malloc(320*480*sizeof(uint32_t));
+    gfx_init_screen();
 
     pthread_t system_thread;
     int err = pthread_create(&system_thread, NULL, system_func, NULL);
@@ -166,9 +166,6 @@ int main(int argc, char* argv[])
 
     bool exit = false;
     SDL_Event eventData;
-
-    extern uint64_t ticks;
-    extern uint64_t ips;
 
     uint32_t frames = 0;
     uint32_t framei = 0;
@@ -211,7 +208,7 @@ int main(int argc, char* argv[])
         }
 
 
-        SDL_UpdateTexture(framebuffer, NULL, screen, 320 * sizeof (Uint32));
+        SDL_UpdateTexture(framebuffer, NULL, gfx_get_screen(), 320 * sizeof (Uint32));
 
         gfx_clear();
 
@@ -227,12 +224,11 @@ int main(int argc, char* argv[])
         if(SDL_GetTicks() - frames >= 125){
 
 
-            sprintf(mhzstring, "%01.6lf MHZ %02d FPS %01.6lf MIPS",((double)ticks)*4*2/1000000, framei*4*2, ((double)ips)*4*2/1000000);
+            sprintf(mhzstring, "%01.6lf MHZ %02d FPS %01.6lf MIPS",((double)cpu_get_ticks())*4*2/1000000, framei*4*2, ((double)cpu_get_ips())*4*2/1000000);
             frames = SDL_GetTicks();
 
             framei = 0;
-                        ticks=0;
-                        ips = 0;
+            cpu_reset_counters();
 
         }
 
@@ -258,7 +254,7 @@ int main(int argc, char* argv[])
 
         draw_text(0xff, 0xff, 0xff, 0xff, cpu_dump_debug(), 0, debugleds.y += 15, 10,33);
         draw_text(0xff, 0xff, 0xff, 0xff, cpu_dump_flags_debug(), 0, debugleds.y += 15*5, 10,33);
-                		in_vblank = 1;
+        gfx_set_vblank(1);
 
         SDL_RenderPresent(renderer);
 
@@ -272,7 +268,7 @@ int main(int argc, char* argv[])
             key_set_buf(k);
             cpu_hw_start_int(3);
         }
-        		in_vblank = 0;
+        gfx_set_vblank(0);
 
                         if((1000 / 58 - SDL_GetTicks() + b) < 400 )
                 SDL_Delay(1000 / 58 - SDL_GetTicks() + b);
