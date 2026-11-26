@@ -2431,7 +2431,7 @@ void cpu_init(){
     }
 
 }
-
+//#define CPU_FREQ 6293750
 #define CPU_FREQ 6293750
 #define BATCH_TICKS 10000
 
@@ -2448,9 +2448,9 @@ void *system_func(){
 
     cpu_do_reset = 1;
 
-    int romf = open("rom.bin", O_RDONLY,0);
+    int romf = open("asm/roms/rom.bin", O_RDONLY,0);
     if(!romf) {
-        printf("%s\n", "CANNOT OPEN rom.bin");
+        printf("%s\n", "CANNOT OPEN asm/roms/rom.bin");
         exit(1);
     }
 

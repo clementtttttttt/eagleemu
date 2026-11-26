@@ -431,7 +431,7 @@ segment_sz_str: db "SEGMENT SZ=",0
 
 
 music_file:
-incbin "serial.vgm"
+incbin "../music/serial.vgm"
 
 
 

@@ -452,7 +452,7 @@ ticks dw 0
 
 
 music_file:
-incbin "presmuzik.vgm"
+incbin "../music/presmuzik.vgm"
 
 %define USE_OWN_VSYNC
 %include "iolib.asm"

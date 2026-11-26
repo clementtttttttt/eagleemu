@@ -1,2 +1,2 @@
-(cd eaglebasic ;nasm aqxe.asm -o ../basic.aqxe)
+(cd eaglebasic ;nasm aqxe.asm -o ../asm/aqxe/basic.aqxe)
 

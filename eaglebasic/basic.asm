@@ -1383,8 +1383,8 @@ mem_avail dw 0
 %define USE_SERIAL
 
 %define USE_KEY_CALLBACK
-%include "../bioslib.asm"
-%include "../mathlib.asm"
+%include "../asm/bioslib.asm"
+%include "../asm/mathlib.asm"
 
 
 op_stack_ptr: dw 0

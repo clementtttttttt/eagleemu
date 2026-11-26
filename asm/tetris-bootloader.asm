@@ -1362,7 +1362,7 @@ pieces:
 %include "vgmlib.asm"
 
 music_file:
-incbin "tetris.vgm"
+incbin "../music/tetris.vgm"
 
 align 2
 end_f:
