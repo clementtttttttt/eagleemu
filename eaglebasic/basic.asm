@@ -1380,7 +1380,7 @@ mem_avail dw 0
 %include "statements.asm"
 %include "varalloc.asm"
 
-%define USE_SERIAL
+;;%define USE_SERIAL
 
 %define USE_KEY_CALLBACK
 %include "../asm/bioslib.asm"

@@ -47,6 +47,7 @@ enum{
 
 static uint16_t mmio_buf = 0;
 static uint32_t mmio_access_addr = 0;
+static int mmio_write_intent = 0;
 
 static uint16_t delay;
 
@@ -62,6 +63,7 @@ unsigned char cpu_get_debug_reg(){
 
 
 static uint8_t enable_rep;
+static uint8_t rep_zero_skip;
 
 static const char *aqxe_name;
 
@@ -74,8 +76,11 @@ static inline short signex_8(char in){
 }
 
 void cpu_rep(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
-    //no ip decrement to go to next instruction in
+    --ip;
     enable_rep = 1 + (opcode & 1);
+    if(regs[cx] == 0){
+        rep_zero_skip = 1;
+    }
     delay += 9;
 }
 static inline uint8_t* memgetptr(uint32_t addr){
@@ -160,7 +165,7 @@ static inline void memwrite(uint8_t in, uint32_t addr){
             case 1:
                 pcreg = in;
                 sd_tick(pcreg >> 3);
-
+            break;
             case 3:
                 *(saa1099_get_addr()) = in;
             break;
@@ -218,13 +223,20 @@ static inline void memwrite(uint8_t in, uint32_t addr){
 }
 
 
+static inline uint16_t memread16_seg(uint16_t seg, uint16_t off){
+    uint16_t lo = memread((uint32_t)segregs[seg]*0x10 + off);
+    uint16_t hi = memread((uint32_t)segregs[seg]*0x10 + (uint16_t)(off + 1));
+    return lo | (hi << 8);
+}
+
+static inline void memwrite16_seg(uint16_t seg, uint16_t off, uint16_t val){
+    memwrite((uint8_t)val, (uint32_t)segregs[seg]*0x10 + off);
+    memwrite((uint8_t)(val >> 8), (uint32_t)segregs[seg]*0x10 + (uint16_t)(off + 1));
+}
+
 static void stack_push(uint16_t in){
     regs[sp] -= 2;
-
-        memwrite(in&0xff, regs[sp]+segregs[ss]*0x10);
-        memwrite(in>>8, regs[sp]+1+segregs[ss]*0x10);
-
-
+    memwrite16_seg(ss, regs[sp], in);
 }
 static  uint16_t memread16(uint32_t addr){
     uint16_t ret;
@@ -528,6 +540,11 @@ void cpu_axor(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
 }
 
 static uint16_t effaddr;
+static uint16_t effseg;
+static int rm_operand_is_word(uint8_t opcode, uint8_t modrm);
+static uint16_t wrap_buf;
+static uint16_t wrap_seg;
+static uint8_t wrap_pending;
 
 void cpu_or(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
 
@@ -897,10 +914,8 @@ void cpu_dec(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
 
 
 uint16_t stack_pop(){
-
-    uint16_t r= memread16(regs[sp] + segregs[ss]*0x10);
-        regs[sp] += 2;
-
+    uint16_t r = memread16_seg(ss, regs[sp]);
+    regs[sp] += 2;
     return r;
 }
 
@@ -1028,14 +1043,19 @@ void cpu_mov(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
 }
 void cpu_mov_seg(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
 delay += 2;
-        segregs[(modrm >> 3 )& 0b11] = *first;
+        uint16_t val = ((modrm >> 6) == 3) ? *first : memread16_seg(effseg, effaddr);
+        segregs[(modrm >> 3 )& 0b11] = val;
 
 }
 void cpu_mov_seg_to_mem(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
 delay += 2;
-        *sec = segregs[(modrm >> 3) & 0b11];
-
-
+        uint16_t val = segregs[(modrm >> 3) & 0b11];
+        if((modrm >> 6) == 3){
+            *sec = val;
+        }
+        else{
+            memwrite16_seg(effseg, effaddr, val);
+        }
 }
 
 void cpu_lea(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
@@ -1056,9 +1076,16 @@ void cpu_axchg(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
 }
 
 void cpu_pop_rm(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
-    first[0] = memread(regs[sp] + segregs[ss] * 0x10);
-    first[1] = memread(regs[sp] + 1 + segregs[ss] * 0x10);
+    uint16_t val = memread16_seg(ss, regs[sp]);
     regs[sp] += 2;
+
+    if((modrm >> 6) == 3){
+        first[0] = val & 0xff;
+        first[1] = val >> 8;
+    }
+    else{
+        memwrite16_seg(effseg, effaddr, val);
+    }
 }
 
 void cpu_cbw(uint16_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
@@ -1105,8 +1132,10 @@ void cpu_call_far(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
     cs_split[0] = memread(++ip + segregs[cs]*0x10);
     cs_split[1] = memread(++ip + segregs[cs] * 0x10);
 
+    stack_push(segregs[cs]);
+    stack_push(ip);
     segregs[cs] = new_cs;
-    ip = new_ip;
+    ip = new_ip - 1;
 
 }
 static volatile int nodelayint;
@@ -1153,10 +1182,22 @@ void cpu_amov(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
 
         uint16_t addr = modrm & 0xff;
         addr |= ((memread(++ip + segregs[cs]* 0x10)) << 8);
+        uint16_t seg_idx = (seg_override!=0)?seg_override-1:ds;
 
+        if(opcode & 1){
+            if(opcode & 0b10){
+                memwrite16_seg(seg_idx, addr, regs[0]);
+            }
+            else{
+                regs[0] = memread16_seg(seg_idx, addr);
+            }
+            delay += 6;
+            return;
+        }
 
         sec = (uint8_t*)&regs[0];
-        first =  memgetptr(addr + segregs[((seg_override!=0)?(seg_override-1):ds)]*0x10);
+        first =  memgetptr(addr + segregs[seg_idx]*0x10);
+        mmio_write_intent = (opcode & 0b10) ? 1 : 0;
 
         if ((opcode & 0b10)){
             uint8_t *old = first;
@@ -1168,39 +1209,25 @@ void cpu_amov(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
         }
 
 
-        if(opcode & 1){
+        *sec = *first;
 
-            *(uint16_t *) sec = *(uint16_t *)first;
-        }
-        else{
-
-            *sec = *first;
-        }
-
-
-                delay += 6; //shouild have approx 14 cycles of delay
+        delay += 6; //shouild have approx 14 cycles of delay
 
 
 }
 void cpu_cmps(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
     --ip;
     //cpu_cmp(first, sec, modrm, opcode);
+    uint16_t src_seg = (seg_override!=0)?seg_override-1:ds;
     if(opcode&1){
-        uint8_t src[2];
-        src[0] = memread(segregs[ds] * 0x10 + regs[si]);
-        src[1] = memread(segregs[ds] * 0x10 + regs[si]+1);
-        uint8_t dest[2];
-        dest[0] = memread(segregs[es] * 0x10 + regs[di]);
-        dest[1] = memread(segregs[es] * 0x10 + regs[di]+1);
-        cpu_cmp((uint16_t*)&src, (uint16_t*)&dest,modrm,opcode);
+        uint16_t src = memread16_seg(src_seg, regs[si]);
+        uint16_t dest = memread16_seg(es, regs[di]);
+        cpu_cmp(&dest, &src, modrm, opcode);
     }
     else{
-        uint8_t src;
-                src = memread(segregs[ds] * 0x10 + regs[si]);
-                        uint8_t dest;
-        dest = memread(segregs[es] * 0x10 + regs[di]);
-        cpu_cmp((uint16_t*)&src,(uint16_t*) &dest,modrm,opcode);
-
+        uint8_t src = memread(segregs[src_seg] * 0x10 + regs[si]);
+        uint8_t dest = memread(segregs[es] * 0x10 + regs[di]);
+        cpu_cmp((uint16_t*)&dest, (uint16_t*)&src, modrm, opcode);
     }
 
     if(flags_reg.raw & 0x400){
@@ -1217,16 +1244,12 @@ void cpu_scas(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
     --ip;
     //cpu_cmp(first, sec, modrm, opcode);
     if(opcode&1){
-        uint8_t src[2];
-        src[0] = memread(segregs[ds] * 0x10 + regs[di]);
-        src[1] = memread(segregs[ds] * 0x10 + regs[di]+1);
-
-        cpu_cmp((uint16_t*)&src, &regs[0],0,opcode);
+        uint16_t src = memread16_seg(es, regs[di]);
+        cpu_cmp(&src, &regs[0], 0, opcode);
     }
     else{
-        uint8_t src;
-                src = memread(segregs[ds] * 0x10 + regs[di]);
-        cpu_cmp((uint16_t*)&src, &regs[0],0,opcode);
+        uint8_t src = memread(segregs[es] * 0x10 + regs[di]);
+        cpu_cmp((uint16_t*)&src, &regs[0], 0, opcode);
     }
     if(flags_reg.raw & 0x400){
         regs[di] -= 1+(opcode&1);
@@ -1239,19 +1262,14 @@ void cpu_scas(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
 
 void cpu_movs(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
     --ip;
+    uint16_t src_seg = (seg_override!=0)?seg_override-1:ds;
     if(opcode&1){
-        uint8_t src[2];
-        *(uint16_t*)&src = memread16(segregs[ds] * 0x10 + regs[si]);
-
-        memwrite(src[0], segregs[es] * 0x10 + regs[di]);
-        memwrite(src[1], 1+segregs[es] * 0x10 + regs[di]);
-
+        uint16_t src = memread16_seg(src_seg, regs[si]);
+        memwrite16_seg(es, regs[di], src);
     }
     else{
-        uint8_t src;
-                src = memread(segregs[ds] * 0x10 + regs[si]);
+        uint8_t src = memread(segregs[src_seg] * 0x10 + regs[si]);
         memwrite(src, segregs[es] * 0x10 + regs[di]);
-
     }
 
     if(flags_reg.d){
@@ -1272,17 +1290,12 @@ void cpu_movs(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
 void cpu_lods(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
     --ip;
 
+    uint16_t src_seg = (seg_override!=0)?seg_override-1:ds;
     if(opcode&1){
-        uint8_t src[2];
-        src[0] = memread(segregs[((seg_override!=0)?(seg_override-1):ds)] * 0x10 + regs[si]);
-        src[1] = memread(segregs[((seg_override!=0)?(seg_override-1):ds)] * 0x10 + regs[si]+1);
-
-        regs[0] = *(uint16_t*)src;
+        regs[0] = memread16_seg(src_seg, regs[si]);
     }
     else{
-        uint8_t src;
-            src = memread(segregs[((seg_override!=0)?(seg_override-1):ds)] * 0x10 + regs[si]);
-
+        uint8_t src = memread(segregs[src_seg] * 0x10 + regs[si]);
         *((uint8_t*)&regs[0]) = src;
     }
 
@@ -1301,16 +1314,10 @@ void cpu_stos(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
 
 
     if(opcode&1){
-        uint8_t src[2];
-        *(uint16_t*)src = regs[0];
-
-        memwrite(src[0], segregs[es] * 0x10 + regs[di]);
-        memwrite(src[1], 1+segregs[es] * 0x10 + regs[di]);
-
+        memwrite16_seg(es, regs[di], regs[0]);
     }
     else{
-        uint8_t src;
-                src =regs[0] &0xff;
+        uint8_t src = regs[0] & 0xff;
         memwrite(src, segregs[es] * 0x10 + regs[di]);
     }
 
@@ -1345,65 +1352,34 @@ void cpu_reg_mov(uint8_t *first, uint8_t *sec, uint8_t modrm, uint8_t opcode){
 
 }
 void cpu_ret_imm(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
+        uint16_t off = modrm | (memread(++ip + segregs[cs]*0x10) << 8);
 
-        uint16_t val = memread(regs[sp] + segregs[ss]*0x10) | (memread(regs[sp]+1 + segregs[ss]*0x10) << 8);
-        ip = val;
-
-        regs[sp] += 2;
-
-        uint16_t off = modrm | (memread(++ip + segregs[cs]*0x10) << 10);
-
+        ip = stack_pop();
         regs[sp] += off;
-
-
 }
 void cpu_retf_imm(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
+        uint16_t off = modrm | (memread(++ip + segregs[cs]*0x10) << 8);
 
-        uint16_t val = memread(regs[sp] + segregs[ss]*0x10) | (memread(regs[sp]+1 + segregs[ss]*0x10) << 8);
-        ip = val;
-
-        regs[sp] += 2;
-
-        uint16_t new_cs = memread(regs[sp] + segregs[ss]*0x10) | (memread(regs[sp]+1 + segregs[ss]*0x10) << 8);
-        segregs[cs] = new_cs;
-
-        regs[sp] += 2;
-
-        uint16_t off = modrm | (memread(++ip + segregs[cs]*0x10) << 10);
-
+        ip = stack_pop();
+        segregs[cs] = stack_pop();
         regs[sp] += off;
-
-
 }
 void cpu_ret(){
     --ip;
-        uint16_t val = memread(regs[sp] + segregs[ss]*0x10) | (memread(regs[sp]+1 + segregs[ss]*0x10) << 8);
-        ip = val;
-
-        regs[sp] += 2;
-
-
+        ip = stack_pop();
 }
 void cpu_retf(){
     --ip;
-        uint16_t val = memread(regs[sp] + segregs[ss]*0x10) | (memread(regs[sp]+1 + segregs[ss]*0x10) << 8);
-        ip = val;
-
-        regs[sp] += 2;
-        uint16_t new_cs = memread(regs[sp] + segregs[ss]*0x10) | (memread(regs[sp]+1 + segregs[ss]*0x10) << 8);
-        segregs[cs] = new_cs;
-
-        regs[sp] += 2;
-
+        ip = stack_pop();
+        segregs[cs] = stack_pop();
 }
 void cpu_les(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
-    *first  = *sec;
-    segregs[es] = sec[1];
-
-    }
+    *first = memread16_seg(effseg, effaddr);
+    segregs[es] = memread16_seg(effseg, (uint16_t)(effaddr + 2));
+}
 void cpu_lds(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
-    *first  = *sec;
-    segregs[ds] = sec[1];
+    *first = memread16_seg(effseg, effaddr);
+    segregs[ds] = memread16_seg(effseg, (uint16_t)(effaddr + 2));
 }
 
 void cpu_mov_imm(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
@@ -1940,40 +1916,38 @@ void cpu_misc_ff(uint16_t *first, uint16_t *sec, uint8_t modrm, uint8_t opcode){
         break;
 
         case 2: //CALL
+            {
+            uint16_t target = ((modrm >> 6) == 3) ? *sec : memread16_seg(effseg, effaddr);
             stack_push(ip);
-            ip = *sec-1;
+            ip = target - 1;
             delay += 32;
+            }
         break;
         case 3:
             {
+            uint16_t newip = memread16_seg(effseg, effaddr);
+            uint16_t newcs = memread16_seg(effseg, (uint16_t)(effaddr + 2));
             stack_push(segregs[cs]);
-            ++ip;
-            uint16_t seg = memread16(ip + segregs[cs] * 0x10);
-            ++ip;
-            ++ip;
-            uint16_t newip = memread16(ip + segregs[cs] * 0x10);
-            ++ip;
             stack_push(ip);
-            ip = newip-1;
-            segregs[cs] = seg;
+            segregs[cs] = newcs;
+            ip = newip - 1;
             delay += 57;
             }
         break;
         case 4: //JMP
-            ip = *sec-1;
+            {
+            uint16_t target = ((modrm >> 6) == 3) ? *sec : memread16_seg(effseg, effaddr);
+            ip = target - 1;
             delay += 21;
-
-
+            }
         break;
         case 5:
             {
-            uint32_t jaddr = ((uint32_t)memread16((uint32_t)ip + segregs[cs] * 0x10-1)) + (segregs[(((seg_override!=0)?(seg_override-1):ds))])*0x10;
-            jaddr &= 0xfffff;
-            segregs[cs] = memread16(jaddr+2);
-            ip = memread16(jaddr) -1;
+            uint16_t newip = memread16_seg(effseg, effaddr);
+            uint16_t newcs = memread16_seg(effseg, (uint16_t)(effaddr + 2));
+            segregs[cs] = newcs;
+            ip = newip - 1;
             delay += 28;
-
-
             }
         break;
 
@@ -2091,8 +2065,11 @@ void cpu_reset(){
 void get_rm_arg(uint16_t **sec, uint8_t modrm, uint8_t opcode, uint16_t seg){
         uint16_t *second;
             uint32_t off=0;
+        uint16_t ea=0;
         uint32_t seg_off=0;
         seg = (seg_override!=0)?seg_override-1:ds;
+        uint16_t stack_seg = seg_override ? seg : ss;
+        uint16_t ea_seg = seg;
 
 
         if((modrm >> 6) != reg){
@@ -2111,12 +2088,14 @@ void get_rm_arg(uint16_t **sec, uint8_t modrm, uint8_t opcode, uint16_t seg){
                     break;
                 case 2:
                     off = regs[bp] + regs[si] ;
-                                        seg_off= segregs[ss]*0x10;
+                                        seg_off= segregs[stack_seg]*0x10;
+                    ea_seg = stack_seg;
                     delay += 8;
                     break;
                 case 3:
                     off = regs[bp] + regs[di];
-                                                            seg_off= segregs[ss]*0x10;
+                                                            seg_off= segregs[stack_seg]*0x10;
+                    ea_seg = stack_seg;
 
                     delay += 7;
                     break;
@@ -2134,7 +2113,8 @@ void get_rm_arg(uint16_t **sec, uint8_t modrm, uint8_t opcode, uint16_t seg){
                     break;
                 case 6:
                     off = regs[bp];
-                                                            seg_off= segregs[ss]*0x10;
+                                                            seg_off= segregs[stack_seg]*0x10;
+                    ea_seg = stack_seg;
 
                     delay += 5;
                     break;
@@ -2147,6 +2127,7 @@ void get_rm_arg(uint16_t **sec, uint8_t modrm, uint8_t opcode, uint16_t seg){
                 break;
 
              }
+            ea = off;
         }
 
 
@@ -2156,14 +2137,16 @@ void get_rm_arg(uint16_t **sec, uint8_t modrm, uint8_t opcode, uint16_t seg){
 
                     if((modrm & 0b111 )== 0b110){
 
-                        uint16_t addr = memread16(++ip + segregs[cs] *0x10);
+                        uint16_t addr = memread16_seg(cs, ++ip);
+                        ea = addr;
+                        ea_seg = seg;
                         second = (uint16_t*)memgetptr(addr + segregs[seg]*0x10);
                         ++ip;
                         delay -= 4;
 
                     }
                     else{
-                        off += seg_off;
+                        off = (uint32_t)ea + seg_off;
 
                         second = (uint16_t*)memgetptr(off );
                         delay -= 4;
@@ -2173,15 +2156,15 @@ void get_rm_arg(uint16_t **sec, uint8_t modrm, uint8_t opcode, uint16_t seg){
             break;
             case offset8:
 
-                off += (short)(char)memread(++ip + segregs[cs]*0x10);
-                off += seg_off;
+                ea += (short)(char)memread(++ip + segregs[cs]*0x10);
+                off = (uint32_t)ea + seg_off;
 
                 second = (uint16_t*)memgetptr(off );
                 delay -= 3;
             break;
             case offset16:
-                *(short*)&off += (short)memread16(++ip + segregs[cs]*0x10);
-                        off += seg_off;
+                ea += (short)memread16_seg(cs, ++ip);
+                        off = (uint32_t)ea + seg_off;
 
                 second = (uint16_t*)memgetptr(off);
                 delay -= 7;
@@ -2198,10 +2181,84 @@ void get_rm_arg(uint16_t **sec, uint8_t modrm, uint8_t opcode, uint16_t seg){
         }
 
 
-        effaddr = off ;
+        if((modrm >> 6) != reg && ea == 0xffff && rm_operand_is_word(opcode, modrm)){
+            wrap_buf = memread((uint32_t)segregs[ea_seg]*0x10 + 0xffff) |
+                       (memread((uint32_t)segregs[ea_seg]*0x10) << 8);
+            wrap_seg = ea_seg;
+            wrap_pending = 1;
+            mmio_access_addr = 0;
+            second = &wrap_buf;
+        }
+
+        effaddr = ea ;
+        effseg = ea_seg;
         *sec = second;
         ++delay;
 
+}
+
+static int is_prefix_opcode(uint8_t opcode){
+    return opcode == 0x26 || opcode == 0x2e || opcode == 0x36 || opcode == 0x3e ||
+           opcode == 0xf0 || opcode == 0xf2 || opcode == 0xf3;
+}
+
+static int is_string_opcode(uint8_t opcode){
+    return opcode == 0xa4 || opcode == 0xa5 || opcode == 0xa6 || opcode == 0xa7 ||
+           opcode == 0xaa || opcode == 0xab || opcode == 0xac || opcode == 0xad ||
+           opcode == 0xae || opcode == 0xaf;
+}
+
+static int rm_operand_is_word(uint8_t opcode, uint8_t modrm){
+    (void)modrm;
+
+    if(opcode < 0x40){
+        return opcode & 1;
+    }
+
+    switch(opcode){
+        case 0x81: case 0x83:
+        case 0x85:
+        case 0x87:
+        case 0x89:
+        case 0x8b:
+        case 0xc1:
+        case 0xc7:
+        case 0xd1: case 0xd3:
+        case 0xf7:
+        case 0xff:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int rm_operand_writes(uint8_t opcode, uint8_t modrm){
+    uint8_t group = (modrm >> 3) & 0b111;
+
+    if(opcode < 0x40){
+        if(opcode >= 0x38 && opcode <= 0x3b){
+            return 0;
+        }
+        return ((opcode & 0b10) == 0) && ((opcode & 0b100) == 0);
+    }
+
+    switch(opcode){
+        case 0x80: case 0x81: case 0x82: case 0x83:
+        case 0x86: case 0x87:
+        case 0x88: case 0x89:
+        case 0x8c:
+        case 0x8f:
+        case 0xc0: case 0xc1:
+        case 0xc6: case 0xc7:
+        case 0xd0: case 0xd1: case 0xd2: case 0xd3:
+            return 1;
+        case 0xf6: case 0xf7:
+            return group == 2 || group == 3;
+        case 0xfe: case 0xff:
+            return group == 0 || group == 1;
+        default:
+            return 0;
+    }
 }
 
 void cpu_step()
@@ -2226,40 +2283,56 @@ void cpu_step()
         uint16_t *first, *second;
                 mmio_buf = 0;
         mmio_access_addr = 0;
+        wrap_pending = 0;
 
 
         uint8_t modrm = memread(++ip + segregs[cs]*0x10);
+        mmio_write_intent = rm_operand_writes(opcode, modrm);
+
+        int skip_instruction = 0;
+        if(rep_zero_skip && !is_prefix_opcode(opcode)){
+            rep_zero_skip = 0;
+            enable_rep = 0;
+            seg_override = 0;
+            if(is_string_opcode(opcode)){
+                skip_instruction = 1;
+                --ip;
+            }
+        }
+
         delay -= 4; //override
-        uint8_t instr_reg = (modrm  >> 3 ) & 0b111;
+        if(!skip_instruction){
+            uint8_t instr_reg = (modrm  >> 3 ) & 0b111;
 
-        second = first = 0;
-
-
-        first = get_reg(instr_reg, (opcode & 1)  |  (opcode >= 0x8c && opcode <= 0x8f) | (opcode == 0xc4 || opcode == 0xc5));
-
-        uint16_t seg = ds + 1;
-
-        if(seg_override) seg = seg_override;
+            second = first = 0;
 
 
-        if((!(opcode & 0b100) && opcode < 0x40) || (opcode == 0xf6 || opcode == 0xf7 ||opcode == 0xfe || opcode == 0xff)|| ((opcode == 0xc6) || (opcode == 0xc7))|| (((opcode >> 4) & 0xf) == 0x8) || (opcode == 0xc4 || opcode == 0xc5) || (((opcode >> 4 & 0xf)==0xd)
-        && ((opcode & 0xf) <=0x3)) || ((((opcode >> 4) & 0xf) == 0xf) &&( (opcode == 0xf6) || (opcode == 0xf7 ) || (opcode >= 0xfe)))){
-            get_rm_arg(&second, modrm,opcode | (opcode >= 0x8c && opcode <= 0x8f), seg);
+            first = get_reg(instr_reg, (opcode & 1)  |  (opcode >= 0x8c && opcode <= 0x8f) | (opcode == 0xc4 || opcode == 0xc5));
 
-            if( ((opcode & 0b10)&& (opcode < 0x40))||((((opcode >> 4) & 0xf) == 0x8)&& ((opcode & 0b1111) >=4) && (opcode & 0b10))){
-                if(first != second){
-                    uint16_t *old = first;
-                    first = second;
-                    second = old;
+            uint16_t seg = ds + 1;
+
+            if(seg_override) seg = seg_override;
+
+
+            if((!(opcode & 0b100) && opcode < 0x40) || (opcode == 0xf6 || opcode == 0xf7 ||opcode == 0xfe || opcode == 0xff)|| ((opcode == 0xc6) || (opcode == 0xc7))|| (((opcode >> 4) & 0xf) == 0x8) || (opcode == 0xc4 || opcode == 0xc5) || (((opcode >> 4 & 0xf)==0xd)
+            && ((opcode & 0xf) <=0x3)) || ((((opcode >> 4) & 0xf) == 0xf) &&( (opcode == 0xf6) || (opcode == 0xf7 ) || (opcode >= 0xfe)))){
+                get_rm_arg(&second, modrm,opcode | (opcode >= 0x8c && opcode <= 0x8f), seg);
+
+                if( ((opcode & 0b10)&& (opcode < 0x40))||((((opcode >> 4) & 0xf) == 0x8)&& ((opcode & 0b1111) >=4) && (opcode & 0b10))){
+                    if(first != second){
+                        uint16_t *old = first;
+                        first = second;
+                        second = old;
+                    }
                 }
+
             }
 
+            if(opfunc){
+                opfunc(first,second,modrm,opcode );
+            }
         }
-        		nodelayint = 0;
-
-        if(opfunc){
-            opfunc(first,second,modrm,opcode );
-        }
+        nodelayint = 0;
 
 
 
@@ -2272,40 +2345,36 @@ void cpu_step()
         dbgsync=1;
 
 
-        if(opfunc != cpu_seg_override){
-
-                seg_override = 0;
-
-        }
-
-        if(mmio_access_addr != 0){
+        if(mmio_access_addr != 0 && mmio_write_intent){
             memwrite(mmio_buf,mmio_access_addr);
             delay -= 4;
         }
 
+        if(wrap_pending && rm_operand_writes(opcode, modrm)){
+            memwrite16_seg(wrap_seg, 0xffff, wrap_buf);
+        }
+        wrap_pending = 0;
 
-
-        if(enable_rep){
-
-            --regs[cx];
-            if(opcode == 0xf3 || opcode == 0xf2){ //fix cx early decrement
-                ++regs[cx];
-            }
-
-            if(regs[cx] && (!(opcode == 0xAE || opcode == 0xAF || opcode == 0xa6 || opcode == 0xa7)|| (!!(enable_rep - 1) == flags_reg.z))  ){
-
-            }
-            else{
-                ++ip;
-                enable_rep = 0;
-            }
-            delay -= (4+1); //one cycle for increment and check, less 4 cycles bonus because no fetch
-
+        if(is_prefix_opcode(opcode)){
+            ++ip;
         }
         else{
-
-                        ++ip;
-
+            if(enable_rep && is_string_opcode(opcode)){
+                --regs[cx];
+                if(regs[cx] && (!(opcode == 0xae || opcode == 0xaf || opcode == 0xa6 || opcode == 0xa7) || (!!(enable_rep - 1) == flags_reg.z))){
+                }
+                else{
+                    ++ip;
+                    enable_rep = 0;
+                    seg_override = 0;
+                }
+                delay -= 5;
+            }
+            else{
+                enable_rep = 0;
+                ++ip;
+                seg_override = 0;
+            }
         }
 
 
@@ -2370,6 +2439,7 @@ void cpu_init(){
     flags_reg.rh5=1;
 
     enable_rep = 0;
+    rep_zero_skip = 0;
 
     memset(regs, 0, sizeof(uint16_t)*8);
 

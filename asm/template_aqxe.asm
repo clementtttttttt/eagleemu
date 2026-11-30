@@ -15,8 +15,10 @@ start:
 
 end_f:
 
-align 2; align to boundary
 
 db "RN"
 dw start
 dw codeSeg
+
+
+%include "iolib.asm"

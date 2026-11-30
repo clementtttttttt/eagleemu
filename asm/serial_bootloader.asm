@@ -406,8 +406,7 @@ bios_disp_jump_table:
 	dw putc
 	dw putint_dec_s32
 	dw clear_screen
-
-
+	
 ;bx = func
 bios_disp_handler:
 	shl bx, 1
@@ -426,7 +425,7 @@ load_seg_msg: db "LOADING SEGMENT...",10,"Bytes remaining: ",10,0
 segment_sz_str: db "SEGMENT SZ=",0
 
 %DEFINE IN_ROM
-%DEFINE USE_SERIAL
+;%DEFINE USE_SERIAL
 %include "iolib.asm"
 
 

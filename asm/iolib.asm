@@ -747,6 +747,7 @@ clear_screen:
 
 ;si = string
 putstring:
+	push di
 	cld
 	
 	.loop:
@@ -758,6 +759,7 @@ putstring:
 		mov si, di
 		jmp .loop
 	.exit_loop:
+	pop di
 	ret
 	
 
@@ -1255,7 +1257,7 @@ sd_read_sector:
 	mov al, 1
 	call sd_write 
 	
-		
+
 	call sd_read ;r1
 	cmp al, 0x0
 	jz .no_err
@@ -1276,7 +1278,6 @@ sd_read_sector:
 	stosb
 
 	loop .read_loop
-
 	call sd_read_nopoll; 16 bit crc ignore
 	call sd_read_nopoll 
 
@@ -1286,7 +1287,10 @@ sd_read_sector:
 	pop es
 	pop ds
 	pop cx
+
 	ret
+	
+
 
 ;al = read value
 sd_read_fe:
@@ -1296,14 +1300,6 @@ sd_read_fe:
 
         mov cx, 0xc000
         mov es, cx
-        
-        push ds
-mov ax, cs
-mov ds, ax
-mov si, .read_fe
-call putstring
-pop ds
-
 
 	mov bl, SD_CLK|SD_TX
 	
@@ -1330,20 +1326,11 @@ pop ds
 
         
         ;return value in al
-                push ds
-mov ax, cs
-mov ds, ax
-mov si, .read_fe
-call putstring
-pop ds
-
-        
 
         pop bx
         pop es
         pop cx
         ret
-        .read_fe: db 10,"trying to read fe",10,0
 
 
 ;al = read value
@@ -1413,6 +1400,7 @@ sd_read_nopoll:
         mov cx, 0xc000
         mov es, cx
 
+	mov bl, SD_CLK|SD_TX
         
         mov cx, 8
 		
@@ -1449,6 +1437,8 @@ sd_write:
 	
 	mov cx, 0xc000
 	mov es, cx ; MMIO segment
+
+	mov bl, SD_CLK|SD_TX
 	
 	mov cx, 8
 	
