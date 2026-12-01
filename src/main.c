@@ -222,10 +222,15 @@ int main(int argc, char* argv[])
 
 
         if(SDL_GetTicks() - frames >= 125){
+            Uint32 now = SDL_GetTicks();
+            Uint32 elapsed = now - frames;
+            double elapsed_s = (double)elapsed / 1000.0;
 
-
-            sprintf(mhzstring, "%01.6lf MHZ %02d FPS %01.6lf MIPS",((double)cpu_get_ticks())*4*2/1000000, framei*4*2, ((double)cpu_get_ips())*4*2/1000000);
-            frames = SDL_GetTicks();
+            sprintf(mhzstring, "%01.6lf MHZ %02u FPS %01.6lf MIPS",
+                    ((double)cpu_get_ticks()) / elapsed_s / 1000000.0,
+                    (unsigned)(((double)framei * 1000.0) / elapsed),
+                    ((double)cpu_get_ips()) / elapsed_s / 1000000.0);
+            frames = now;
 
             framei = 0;
             cpu_reset_counters();
